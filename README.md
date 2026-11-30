@@ -142,9 +142,11 @@ foci tui
 
 | Key | Action |
 |---|---|
-| `1` `2` `3` | Switch between Feed / Queue / Stats tabs |
+| `1` `2` `3` `4` | Switch between Feed / Queue / Stats / Digest tabs |
 | `↑` `↓` | Navigate the list |
-| `Enter` | Read article (caches if needed) / Queue video for download |
+| `Enter` | Read article (caches if needed) / Queue video / Download podcast episode |
+| `s` | Filter the feed to one source (press again to step to the next, then back to all) |
+| `m` | Mark the highlighted item read/played |
 | `d` | Dismiss the highlighted item |
 | `c` | Cancel the highlighted queue entry |
 | `r` | Refresh all tabs |
@@ -162,12 +164,18 @@ foci feed list --status archived
 foci feed read <id>       # Mark an item as read
 foci feed expire          # Manually archive items past expiry date
 foci feed budget          # Show today's consumption count
+foci feed digest          # What arrived in the last 7 days, and how much you consumed
+foci feed digest --days 30 --list
+foci feed watch           # Poll on a schedule (polling.interval_minutes) until Ctrl-C
 
 # Article cache
 foci cache fetch-all      # Cache all unread articles
 foci cache fetch <id>     # Cache a specific article
 foci cache read <id>      # Read a cached article in the terminal
-foci cache list           # List cached articles
+foci cache list           # List cached articles and audio
+foci cache fetch-audio    # Download all unread podcast episodes
+foci cache path <id>      # Print the file path of a cached episode
+foci cache clean          # Delete cached files past their max age (--dry-run to preview)
 
 # Video download queue
 foci queue list           # Show pending and in-progress downloads
@@ -234,6 +242,22 @@ To remove:
 sudo foci block remove
 ```
 
+### Web interface
+
+`foci serve` also runs the scheduled feed polling (use `--no-poll` to turn that off) and
+serves more than the landing page. Open `http://localhost:6366/` (or whatever port you chose):
+
+- **Home** — queued downloads (download / cancel), new videos (queue / dismiss), unread
+  articles (read in the page / dismiss) and podcast episodes (download, play in the browser's
+  player, mark played).
+- **Digest** — what arrived in the last 7, 14 or 30 days, per source.
+- **Manage** — poll now, cache all articles / episodes, clean old cache, mute and unmute
+  sources, and apply or remove the browser block. Changing the block needs the server itself to
+  be running with admin rights (i.e. `--port 80` as administrator), and lifting it asks you to
+  tick a confirmation box.
+
+The pages use no JavaScript and load nothing from other sites.
+
 ### Whitelist
 
 Sites you genuinely need (banking, utilities, etc.) are exempt from the block.
@@ -264,7 +288,9 @@ Key settings in [`config/settings.toml`](config/settings.toml):
 
 | Setting | Default | Description |
 |---|---|---|
-| `polling.interval_minutes` | 60 | How often to poll feeds (if using a scheduler) |
+| `polling.interval_minutes` | 60 | How often `foci serve` and `foci feed watch` poll feeds |
+| `cache.article_max_age_days` | 30 | Cached articles older than this are deleted after each poll |
+| `cache.audio_max_age_days` | 90 | Cached podcast audio older than this is deleted after each poll |
 | `feed.item_expiry_days` | 14 | Unread items are auto-archived after this many days |
 | `queue.minimum_age_minutes` | 120 | Videos cannot be downloaded until this long after queuing |
 | `queue.video_format` | `bestvideo[height<=720]+bestaudio/…` | yt-dlp format selector; 720p cap is a preference |

@@ -117,8 +117,8 @@ def feed():
 
 @feed.command("poll")
 def feed_poll():
-    """Poll all active sources for new items."""
-    from foci.feeds.poller import sync_sources, poll_all
+    """Poll all active sources, then archive expired items and delete expired cache files."""
+    from foci.service import poll_and_maintain
 
     settings = _init_db()
     sources_cfg = load_sources()
@@ -127,31 +127,57 @@ def feed_poll():
         click.echo("No sources configured. Edit config/subscriptions.toml to add some.")
         return
 
-    sync_sources(sources_cfg)
-
     active = [s for s in sources_cfg if s.active]
     click.echo(f"Polling {len(active)} active source(s)...")
-    results = poll_all(settings, on_progress=click.echo)
+    report = poll_and_maintain(settings, sources_cfg, on_progress=click.echo)
 
-    total_new = sum(c for c in results.values() if c >= 0)
-    errors = sum(1 for c in results.values() if c < 0)
-    click.echo(f"\nDone. {total_new} new item(s) added.", nl=False)
-    if errors:
-        click.echo(f"  {errors} source(s) had errors.")
+    click.echo(f"\nDone. {report.new_items} new item(s) added.", nl=False)
+    if report.errors:
+        click.echo(f"  {report.errors} source(s) had errors.")
     else:
         click.echo("")
 
-    # Auto-expire stale items after every poll
-    from foci.feeds.maintenance import expire_items
-    expired = expire_items(settings)
-    if expired:
-        click.echo(f"Archived {expired} item(s) past their expiry date.")
+    if report.archived:
+        click.echo(f"Archived {report.archived} item(s) past their expiry date.")
+    for media_type, count in report.cleaned.items():
+        if count:
+            click.echo(f"Removed {count} cached {media_type} file(s) past their max age.")
 
-    # Delete cached audio past its max age
-    from foci.cache.audio import clean_expired_audio
-    removed = clean_expired_audio(settings)
-    if removed:
-        click.echo(f"Removed {removed} cached audio file(s) past their max age.")
+
+@feed.command("watch")
+def feed_watch():
+    """Poll on a schedule (polling.interval_minutes) until interrupted."""
+    import time
+
+    from foci.scheduler import create_scheduler
+
+    settings = _init_db()
+    scheduler = create_scheduler(settings)
+    scheduler.start()
+    click.echo(f"Polling every {settings.polling.interval_minutes} minute(s). Press Ctrl-C to stop.")
+    try:
+        while True:
+            time.sleep(3600)
+    except (KeyboardInterrupt, SystemExit):
+        scheduler.shutdown(wait=False)
+
+
+@feed.command("digest")
+@click.option("--days", default=7, show_default=True, help="Window to summarise.")
+@click.option("--list", "show_list", is_flag=True, help="Also list every item that arrived.")
+def feed_digest(days, show_list):
+    """Summarise what arrived recently and how much of it you consumed."""
+    from foci.feeds.digest import build_digest, render_text
+
+    _init_db()
+    digest = build_digest(days)
+    click.echo(render_text(digest))
+    if show_list and digest.items:
+        click.echo("\nItems")
+        click.echo("─" * 48)
+        for item in digest.items:
+            pub = item.published_at.strftime("%Y-%m-%d") if item.published_at else "unknown"
+            click.echo(f"  [{item.id}] {pub}  {item.status:<9} {item.title}")
 
 
 @feed.command("expire")
@@ -304,21 +330,29 @@ def cache_fetch_audio():
 @cache.command("clean")
 @click.option("--dry-run", is_flag=True, help="List what would be deleted without deleting.")
 def cache_clean(dry_run):
-    """Delete cached audio older than cache.audio_max_age_days."""
-    from foci.cache.audio import clean_expired_audio, expired_audio
+    """Delete cached articles and audio older than their configured max age."""
+    from foci.cache.cleanup import clean_all, expired_entries
 
     settings = _init_db()
-    days = settings.cache.audio_max_age_days
+    limits = {
+        "article": settings.cache.article_max_age_days,
+        "audio": settings.cache.audio_max_age_days,
+    }
 
     if dry_run:
-        entries = expired_audio(settings)
-        for entry in entries:
-            click.echo(f"  [{entry.item.id}] {entry.cached_at:%Y-%m-%d}  {entry.item.title}")
-        click.echo(f"{len(entries)} cached audio file(s) older than {days} days.")
+        total = 0
+        for media_type, days in limits.items():
+            entries = expired_entries(settings, media_type)
+            total += len(entries)
+            for entry in entries:
+                click.echo(f"  [{entry.item.id}] {entry.cached_at:%Y-%m-%d}  {media_type}  {entry.item.title}")
+        click.echo(f"{total} cached file(s) past their max age "
+                   f"(articles: {limits['article']} days, audio: {limits['audio']} days).")
         return
 
-    count = clean_expired_audio(settings)
-    click.echo(f"Removed {count} cached audio file(s) older than {days} days.")
+    removed = clean_all(settings)
+    for media_type, count in removed.items():
+        click.echo(f"Removed {count} cached {media_type} file(s) older than {limits[media_type]} days.")
 
 
 @cache.command("path")
@@ -606,8 +640,9 @@ def tui():
 @cli.command("serve")
 @click.option("--port", default=None, type=int, help="Port to listen on (default: from settings).")
 @click.option("--host", default=None, help="Host to bind to (default: from settings).")
-def serve(port, host):
-    """Start the local Foci web server.
+@click.option("--no-poll", is_flag=True, help="Don't poll feeds on a schedule while serving.")
+def serve(port, host, no_poll):
+    """Start the local Foci web server (and poll feeds on a schedule).
 
     For the browser block to work, the server must run on port 80, which
     requires admin privileges. Use: sudo foci serve --port 80 (macOS/Linux)
@@ -629,10 +664,21 @@ def serve(port, host):
             err=True,
         )
 
-    app = create_app(settings)
+    scheduler = None
+    if not no_poll:
+        from foci.scheduler import create_scheduler
+        scheduler = create_scheduler(settings)
+        scheduler.start()
+        click.echo(f"Polling feeds every {settings.polling.interval_minutes} minute(s).")
+
+    app = create_app(settings, scheduler_on=scheduler is not None)
     click.echo(f"Foci server listening on http://{actual_host}:{actual_port}/")
     click.echo("Press Ctrl-C to stop.")
-    uvicorn.run(app, host=actual_host, port=actual_port, log_level="warning")
+    try:
+        uvicorn.run(app, host=actual_host, port=actual_port, log_level="warning")
+    finally:
+        if scheduler is not None:
+            scheduler.shutdown(wait=False)
 
 
 if __name__ == "__main__":

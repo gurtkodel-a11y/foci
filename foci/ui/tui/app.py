@@ -23,6 +23,16 @@ from foci import db
 from foci.config import Settings
 
 
+def next_source_filter(current: int | None, source_ids: list[int]) -> int | None:
+    """Cycle None (all) -> first source -> ... -> last source -> None."""
+    if not source_ids:
+        return None
+    if current is None or current not in source_ids:
+        return source_ids[0]
+    idx = source_ids.index(current)
+    return source_ids[idx + 1] if idx + 1 < len(source_ids) else None
+
+
 # ---------------------------------------------------------------------------
 # Reader screen (pushed on top of the main app)
 # ---------------------------------------------------------------------------
@@ -75,9 +85,12 @@ class FociApp(App[None]):
         Binding("r", "reload", "Refresh"),
         Binding("d", "dismiss_item", "Dismiss", show=True),
         Binding("c", "cancel_entry", "Cancel", show=True),
+        Binding("s", "cycle_source", "Source", show=True),
+        Binding("m", "mark_read", "Mark read", show=True),
         Binding("1", "switch_tab('feed')", "Feed", show=False),
         Binding("2", "switch_tab('queue')", "Queue", show=False),
         Binding("3", "switch_tab('stats')", "Stats", show=False),
+        Binding("4", "switch_tab('digest')", "Digest", show=False),
     ]
 
     def __init__(self, settings: Settings) -> None:
@@ -85,6 +98,7 @@ class FociApp(App[None]):
         self._settings = settings
         self._feed_row_key: str | None = None
         self._queue_row_key: str | None = None
+        self._source_filter: int | None = None
 
     # ------------------------------------------------------------------
     # Layout
@@ -94,6 +108,7 @@ class FociApp(App[None]):
         yield Header(show_clock=True)
         with TabbedContent(initial="feed", id="tabs"):
             with TabPane("Feed  [1]", id="feed"):
+                yield Static(id="feed-filter")
                 yield DataTable(
                     id="feed-table", cursor_type="row", zebra_stripes=True
                 )
@@ -103,12 +118,15 @@ class FociApp(App[None]):
                 )
             with TabPane("Stats  [3]", id="stats"):
                 yield Static(id="stats-content", expand=True)
+            with TabPane("Digest  [4]", id="digest"):
+                yield Static(id="digest-content", expand=True)
         yield Footer()
 
     def on_mount(self) -> None:
         self._reload_feed()
         self._reload_queue()
         self._reload_stats()
+        self._reload_digest()
 
     # ------------------------------------------------------------------
     # Feed tab
@@ -122,17 +140,47 @@ class FociApp(App[None]):
         table.add_column("Source", key="source", width=22)
         table.add_column("Title",  key="title")
 
-        for item in (
-            db.Item.select()
-            .where(db.Item.status == "unread")
-            .order_by(db.Item.published_at.desc())
-            .limit(200)
-        ):
+        query = db.Item.select().where(db.Item.status == "unread")
+        if self._source_filter is not None:
+            query = query.where(db.Item.source == self._source_filter)
+        self._update_filter_label()
+
+        for item in query.order_by(db.Item.published_at.desc()).limit(200):
             pub   = item.published_at.strftime("%m-%d") if item.published_at else "  --"
             mtype = {"article": "art", "video": "vid", "audio": "aud"}.get(
                 item.media_type, "---"
             )
             table.add_row(pub, mtype, item.source.name, item.title, key=str(item.id))
+
+    def _update_filter_label(self) -> None:
+        label = "Source: all  (s to filter)"
+        if self._source_filter is not None:
+            try:
+                name = db.Source.get_by_id(self._source_filter).name
+                label = f"Source: {name}  (s for next, cycles back to all)"
+            except db.Source.DoesNotExist:
+                self._source_filter = None
+        self.query_one("#feed-filter", Static).update(label)
+
+    def action_cycle_source(self) -> None:
+        ids = [s.id for s in db.Source.select().order_by(db.Source.name)]
+        self._source_filter = next_source_filter(self._source_filter, ids)
+        self._reload_feed()
+
+    def action_mark_read(self) -> None:
+        """Mark the highlighted feed item as read/played without opening it."""
+        if not self._feed_row_key:
+            return
+        from foci.feeds.maintenance import record_consumption
+        try:
+            item = db.Item.get_by_id(int(self._feed_row_key))
+        except db.Item.DoesNotExist:
+            return
+        record_consumption(item)
+        self._reload_feed()
+        self._reload_stats()
+        self._reload_digest()
+        self.notify(f"Marked read: {item.title[:50]}", timeout=2)
 
     @on(DataTable.RowHighlighted, "#feed-table")
     def _on_feed_highlighted(self, event: DataTable.RowHighlighted) -> None:
@@ -151,10 +199,29 @@ class FociApp(App[None]):
             self._open_article(item)
         elif item.media_type == "video":
             self._enqueue_video(item)
+        elif item.media_type == "audio":
+            self._fetch_audio(item)
         else:
-            self.notify(
-                f"Audio — run: foci cache fetch {item.id} to download the file.",
-                timeout=5,
+            self.notify(f"Nothing to do for {item.media_type} items.", timeout=3)
+
+    @work(thread=True)
+    def _fetch_audio(self, item: db.Item) -> None:
+        from foci.cache.articles import is_cached
+        from foci.cache.audio import cached_path, fetch_audio
+
+        try:
+            if not is_cached(item):
+                self.call_from_thread(
+                    self.notify, f"Downloading '{item.title[:40]}'…", timeout=6
+                )
+                fetch_audio(item, self._settings)
+            path = cached_path(item)
+            self.call_from_thread(
+                self.notify, f"Saved: {path}  (m marks it played)", timeout=10
+            )
+        except Exception as exc:
+            self.call_from_thread(
+                self.notify, f"Audio download failed: {exc}", severity="error", timeout=10
             )
 
     def _open_article(self, item: db.Item) -> None:
@@ -303,14 +370,24 @@ class FociApp(App[None]):
         articles, limit, over    = budget_status(self._settings)
         budget_line              = f"{articles} / {limit}" + ("  ← soft limit reached" if over else "")
 
+        from foci.feeds.digest import build_digest
+
+        window = build_digest(30).by_source
+        recent = {st.source.id: st for st in window}
+
         source_rows = []
         for src in db.Source.select().order_by(db.Source.name):
             total  = db.Item.select().where(db.Item.source == src).count()
             unread = db.Item.select().where(
                 db.Item.source == src, db.Item.status == "unread"
             ).count()
+            st     = recent.get(src.id)
+            r, c   = (st.received, st.consumed) if st else (0, 0)
             muted  = f"  (muted until {src.muted_until.strftime('%Y-%m-%d')})" if src.is_muted() else ""
-            source_rows.append(f"  {src.name:<28}  {unread:>4} unread / {total:>5} total{muted}")
+            source_rows.append(
+                f"  {src.name:<28}  {unread:>4} unread / {total:>5} total"
+                f"   30d: {c:>3}/{r:<3} consumed{muted}"
+            )
 
         sources_block = "\n".join(source_rows) if source_rows else "  (no sources synced yet — run: foci feed poll)"
 
@@ -328,6 +405,15 @@ class FociApp(App[None]):
         self.query_one("#stats-content", Static).update(content)
 
     # ------------------------------------------------------------------
+    # Digest tab
+    # ------------------------------------------------------------------
+
+    def _reload_digest(self) -> None:
+        from foci.feeds.digest import build_digest, render_text
+
+        self.query_one("#digest-content", Static).update(render_text(build_digest(7)))
+
+    # ------------------------------------------------------------------
     # Global actions
     # ------------------------------------------------------------------
 
@@ -335,6 +421,7 @@ class FociApp(App[None]):
         self._reload_feed()
         self._reload_queue()
         self._reload_stats()
+        self._reload_digest()
         self.notify("Refreshed.", timeout=1)
 
     def action_switch_tab(self, tab_id: str) -> None:

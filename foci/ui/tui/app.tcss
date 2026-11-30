@@ -19,9 +19,15 @@ DataTable > .datatable--cursor {
     background: $accent 20%;
 }
 
+#feed-filter {
+    height: 1;
+    padding: 0 1;
+    color: $text-muted;
+}
+
 /* ── Stats panel ─────────────────────────────────── */
 
-#stats-content {
+#stats-content, #digest-content {
     height: 1fr;
     padding: 2 4;
 }
