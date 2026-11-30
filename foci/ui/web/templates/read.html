@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}{{ item.title }} — Foci{% endblock %}
+{% block content %}
+  <article class="article">{{ body | safe }}</article>
+  <div class="footer">
+    <p class="stats">{{ item.source.name }} &middot; <a href="/">Back</a></p>
+  </div>
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Digest — Foci{% endblock %}
+{% block content %}
+  <section>
+    <h2>Last {{ digest.days }} days</h2>
+    {% if not digest.items %}
+    <p class="empty">Nothing arrived in this window.</p>
+    {% else %}
+    <p class="row-note">
+      {{ digest.received }} received &middot; {{ digest.consumed }} consumed
+      {% for t, n in digest.by_type.items() | sort %}&middot; {{ n }} {{ t }}{% endfor %}
+    </p>
+    <table class="plain">
+      <tr><th>Source</th><th>Received</th><th>Consumed</th><th>Unread</th></tr>
+      {% for st in digest.by_source %}
+      <tr><td>{{ st.source.name }}</td><td>{{ st.received }}</td><td>{{ st.consumed }}</td><td>{{ st.unread }}</td></tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+  </section>
+  <p class="row-note">
+    Window:
+    <a href="/digest?days=7">7 days</a> &middot; <a href="/digest?days=14">14</a> &middot; <a href="/digest?days=30">30</a>
+  </p>
+{% endblock %}

@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Foci{% endblock %}</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 15px;
+      line-height: 1.55;
+      color: #2d2d2d;
+      background: #f7f7f5;
+      max-width: 620px;
+      margin: 3.5rem auto;
+      padding: 0 1.25rem 4rem;
+    }
+
+    /* Header */
+    .wordmark {
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.22em;
+      color: #bbb;
+      margin: 0 0 0.3rem;
+    }
+    .redirect-notice {
+      font-size: 0.9rem;
+      color: #888;
+      margin: 0 0 2.5rem;
+    }
+    .redirect-notice strong { color: #555; }
+
+    /* Section headers */
+    h2 {
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #bbb;
+      margin: 0 0 0.55rem;
+      padding-bottom: 0.4rem;
+      border-bottom: 1px solid #ebebea;
+    }
+
+    section { margin-bottom: 2rem; }
+
+    /* Feed items */
+    .item {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 1rem;
+      padding: 0.6rem 0;
+      border-bottom: 1px solid #f0f0ee;
+    }
+    .item:last-child { border-bottom: none; }
+
+    .item-info { flex: 1; min-width: 0; }
+    .item-title {
+      margin: 0 0 0.15rem;
+      font-size: 0.93rem;
+      font-weight: 500;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .item-meta {
+      margin: 0;
+      font-size: 0.77rem;
+      color: #aaa;
+    }
+
+    /* Download button */
+    .item-action { flex-shrink: 0; padding-top: 0.1rem; }
+    .item-action form { margin: 0; }
+    button {
+      font-size: 0.77rem;
+      font-family: inherit;
+      padding: 0.28rem 0.7rem;
+      border: 1px solid #d8d8d4;
+      border-radius: 4px;
+      background: #fff;
+      color: #666;
+      cursor: pointer;
+      transition: background 0.1s, border-color 0.1s, color 0.1s;
+    }
+    a.button {
+      font-size: 0.77rem; padding: 0.28rem 0.7rem; border: 1px solid #d8d8d4; border-radius: 4px;
+      background: #fff; color: #666; text-decoration: none;
+    }
+    a.button:hover { background: #eef6f2; border-color: #a8ccc0; color: #3d7a62; }
+    button:hover {
+      background: #eef6f2;
+      border-color: #a8ccc0;
+      color: #3d7a62;
+    }
+
+    /* Waiting time label */
+    .waiting-time {
+      flex-shrink: 0;
+      font-size: 0.77rem;
+      color: #ccc;
+      padding-top: 0.25rem;
+      white-space: nowrap;
+    }
+
+    /* Overflow note */
+    .overflow-note {
+      font-size: 0.78rem;
+      color: #ccc;
+      margin: 0.4rem 0 0;
+    }
+    .overflow-note code {
+      font-family: ui-monospace, "Cascadia Code", monospace;
+      font-size: 0.9em;
+      color: #bbb;
+    }
+
+    /* Empty state */
+    .empty {
+      font-size: 0.88rem;
+      color: #bbb;
+      padding: 0.5rem 0;
+    }
+    .empty code {
+      font-family: ui-monospace, "Cascadia Code", monospace;
+      font-size: 0.9em;
+      color: #bbb;
+    }
+
+    /* Footer */
+    .footer {
+      margin-top: 2.5rem;
+      padding-top: 1rem;
+      border-top: 1px solid #ebebea;
+      font-size: 0.78rem;
+      color: #ccc;
+    }
+    .stats { margin: 0 0 0.35rem; }
+    .disable-hint { margin: 0; }
+    .disable-hint code {
+      font-family: ui-monospace, "Cascadia Code", monospace;
+      font-size: 0.95em;
+      color: #bbb;
+    }
+
+    /* Navigation + notices */
+    nav { font-size: 0.78rem; margin: 0 0 1.6rem; display: flex; gap: 1rem; }
+    nav a { color: #999; text-decoration: none; }
+    nav a:hover, nav a.current { color: #3d7a62; }
+    .flash {
+      font-size: 0.85rem; color: #3d7a62; background: #eef6f2;
+      border: 1px solid #cfe5db; border-radius: 4px; padding: 0.5rem 0.75rem; margin: 0 0 1.5rem;
+    }
+    .flash.error { color: #8a3b3b; background: #f8eeee; border-color: #e6cccc; }
+
+    /* Links, inline forms, actions */
+    a { color: #3d7a62; }
+    .item-title a { color: inherit; text-decoration: none; }
+    .item-title a:hover { color: #3d7a62; }
+    .item-action { display: flex; gap: 0.4rem; align-items: center; }
+    form.inline { display: inline; margin: 0; }
+    input[type=number] {
+      width: 4rem; font: inherit; font-size: 0.77rem; padding: 0.25rem 0.4rem;
+      border: 1px solid #d8d8d4; border-radius: 4px; background: #fff;
+    }
+    button.danger:hover { background: #f8eeee; border-color: #d9a8a8; color: #8a3b3b; }
+    .row-note { font-size: 0.8rem; color: #aaa; margin: 0.2rem 0 0.6rem; }
+    .muted { color: #bbb; }
+    code { font-family: ui-monospace, "Cascadia Code", monospace; font-size: 0.9em; color: #888; }
+    table.plain { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+    table.plain td, table.plain th { text-align: left; padding: 0.3rem 0.5rem 0.3rem 0; border-bottom: 1px solid #f0f0ee; }
+    table.plain th { font-weight: 600; color: #aaa; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; }
+    audio { width: 100%; margin: 1rem 0; }
+
+    /* Article reader */
+    .article { font-size: 1rem; line-height: 1.7; }
+    .article h1 { font-size: 1.5rem; line-height: 1.25; }
+    .article img { max-width: 100%; height: auto; }
+    .article pre { overflow-x: auto; background: #efefed; padding: 0.75rem; border-radius: 4px; }
+    .article blockquote { margin-left: 0; padding-left: 1rem; border-left: 3px solid #e2e2de; color: #666; }
+  </style>
+</head>
+<body>
+
+  <p class="wordmark">FOCI</p>
+
+  {% if nav is not false %}
+  <nav>
+    <a href="/" {% if current == "home" %}class="current"{% endif %}>Home</a>
+    <a href="/digest" {% if current == "digest" %}class="current"{% endif %}>Digest</a>
+    <a href="/manage" {% if current == "manage" %}class="current"{% endif %}>Manage</a>
+  </nav>
+  {% endif %}
+
+  {% if msg %}
+  <p class="flash {% if msg_error %}error{% endif %}">{{ msg }}</p>
+  {% endif %}
+
+{% block content %}{% endblock %}
+
+</body>
+</html>

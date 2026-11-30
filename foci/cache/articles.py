@@ -114,6 +114,18 @@ def fetch_all_unread(
     return results
 
 
+def expired_articles(settings: Settings) -> list[db.CacheEntry]:
+    """Cache entries for articles cached longer ago than cache.article_max_age_days."""
+    from foci.cache import cleanup  # noqa: PLC0415
+    return cleanup.expired_entries(settings, "article")
+
+
+def clean_expired_articles(settings: Settings) -> int:
+    """Delete cached articles past their max age. Returns the number of entries removed."""
+    from foci.cache import cleanup  # noqa: PLC0415
+    return cleanup.clean_expired(settings, "article")
+
+
 # ---------------------------------------------------------------------------
 # Internals
 # ---------------------------------------------------------------------------

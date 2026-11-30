@@ -25,20 +25,37 @@ All core features are implemented. The following is what exists and is tested:
 | Config loading | `foci/config.py` | Done |
 | Database schema | `foci/db.py` | Done |
 | Feed polling (RSS + YouTube) | `foci/feeds/poller.py`, `normalizer.py` | Done |
+| Scheduled polling (apscheduler) | `foci/scheduler.py` | Done |
+| Poll + maintenance orchestration | `foci/service.py` | Done |
+| Weekly digest + per-source stats | `foci/feeds/digest.py` | Done |
 | Feed maintenance (expiry, mute, budget) | `foci/feeds/maintenance.py` | Done |
 | Article caching | `foci/cache/articles.py` | Done |
 | Podcast audio caching | `foci/cache/audio.py` | Done |
+| Cache cleanup (articles + audio) | `foci/cache/cleanup.py` | Done |
 | Video download queue | `foci/queue/downloader.py` | Done |
 | Hosts-file blocker | `foci/block.py` | Done — cross-platform (Windows + macOS) |
-| Web landing page | `foci/ui/web/app.py`, `templates/landing.html` | Done |
+| Web UI (landing, reader, player, digest, manage) | `foci/ui/web/app.py`, `templates/` | Done |
 | Terminal UI | `foci/ui/tui/app.py` | Done |
 | CLI entry point | `foci/cli.py` | Done |
 
 Audio is downloaded from the feed enclosure URL (`db.Item.enclosure_url`, added with an automatic
-migration for existing databases) via `foci cache fetch <id>` or `foci cache fetch-audio`. There is
-no built-in player; `foci cache path <id>` prints the file path. `foci cache clean [--dry-run]` deletes cached
-audio older than `cache.audio_max_age_days` (by cache date; feed items are kept). It also
-runs automatically at the end of `foci feed poll`. `cache.article_max_age_days` is configured but unused.
+migration for existing databases) via `foci cache fetch <id>` or `foci cache fetch-audio`; items
+polled before that column existed are not backfilled. The web UI plays cached audio in the
+browser; `foci cache path <id>` prints the file path for other players.
+
+`foci/service.py::poll_and_maintain` is the one place that syncs sources, polls, archives expired
+items and deletes expired cache files (`cache.article_max_age_days` / `audio_max_age_days`, by
+cache date; feed items are kept). `foci feed poll`, the scheduler and the web "Poll now" button all
+call it. `foci serve` starts the scheduler (`--no-poll` to skip); `foci feed watch` runs it alone.
+
+### Web UI
+Server-rendered, no JavaScript, no external resources. Routes: `/` (also the catch-all for
+redirected domains), `/read/{id}`, `/listen/{id}`, `/digest`, `/manage`, plus POST actions that
+mirror the CLI (queue add/cancel/download, dismiss/read, poll, cache fetch/clean, mute/unmute,
+block apply/remove). Specific routes are registered before the catch-all landing route. POSTs
+are refused when an `Origin` header doesn't match `Host`. Block changes only work if the server
+process is elevated, and removal needs a confirmation checkbox. Cached article Markdown is
+rendered with raw HTML disabled.
 
 ## Architecture Notes
 
@@ -95,9 +112,13 @@ foci/
       poller.py         # Fetch and ingest RSS/Atom/YouTube feeds
       normalizer.py     # Normalize feedparser entries to Item dicts
       maintenance.py    # Expiry, consumption tracking, mute helpers
+      digest.py         # Weekly digest and per-source received/consumed stats
+    service.py          # poll_and_maintain: shared by CLI, scheduler, web
+    scheduler.py        # apscheduler periodic polling
     cache/
       articles.py       # Article fetch + trafilatura extraction
       audio.py          # Podcast audio download (streamed from feed enclosure)
+      cleanup.py        # Age-based deletion of cached files
     queue/
       downloader.py     # yt-dlp wrapper + queue state management
     ui/
@@ -107,7 +128,7 @@ foci/
       web/
         app.py          # FastAPI landing page app
         templates/
-          landing.html  # Server-rendered landing page (no JS, no external resources)
+          base.html, landing.html, read.html, listen.html, digest.html, manage.html
   data/                 # gitignored — machine-local
     foci.db
     cache/
@@ -125,6 +146,12 @@ foci/
     test_block.py
     test_web.py
     test_maintenance.py
+    test_cleanup.py
+    test_digest.py
+    test_scheduler.py
+    test_tui.py
+    test_web_actions.py
+    conftest.py         # shared mem_db / tmp_settings fixtures
 ```
 
 ## Development Commands
@@ -184,7 +211,5 @@ sudo foci serve --port 80
 
 ## Planned / Future Features
 
-- Periodic scheduling (`apscheduler`) so `foci feed poll` runs automatically
-- Weekly digest view — a summary of what arrived this week
-- Stats per source surfaced in the TUI (items received vs. consumed over time)
-- `foci tui` seek-to-source filtering — show only items from one source
+- None queued. Ideas: per-item read timestamps (so "consumed over time" can be charted by day,
+  not just by arrival window), and a backfill for audio URLs on items polled before audio support.

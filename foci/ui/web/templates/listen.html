@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ item.title }} — Foci{% endblock %}
+{% block content %}
+  <section>
+    <h2>{{ item.source.name }}</h2>
+    <p class="item-title" style="white-space: normal;">{{ item.title }}</p>
+    {% if item.duration %}<p class="item-meta">{{ item.duration | duration }}</p>{% endif %}
+    <audio controls preload="metadata" src="/media/audio/{{ item.id }}"></audio>
+    <div class="item-action">
+      {% if item.status == "unread" %}
+      <form class="inline" method="POST" action="/items/{{ item.id }}/read?next=/">
+        <button type="submit">Mark as played</button>
+      </form>
+      {% else %}
+      <span class="muted">Played</span>
+      {% endif %}
+      <a href="/">Back</a>
+    </div>
+  </section>
+{% endblock %}

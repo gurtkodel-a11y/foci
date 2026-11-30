@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Manage — Foci{% endblock %}
+{% block content %}
+
+  <section>
+    <h2>Feed</h2>
+    <p class="row-note">
+      {% if last_polled %}Last polled {{ last_polled | ago }}.{% else %}Not polled yet.{% endif %}
+      Sources are polled every {{ settings.polling.interval_minutes }} minutes while
+      <code>foci serve</code> is running{% if not scheduler_on %} (scheduler is off for this run){% endif %}.
+    </p>
+    <form class="inline" method="POST" action="/poll"><button type="submit">Poll now</button></form>
+    <form class="inline" method="POST" action="/cache/articles"><button type="submit">Cache all unread articles</button></form>
+    <form class="inline" method="POST" action="/cache/audio"><button type="submit">Download all unread episodes</button></form>
+    <form class="inline" method="POST" action="/cache/clean"><button type="submit" class="danger">Clean old cache</button></form>
+    <p class="row-note">
+      Cached files past their max age
+      ({{ settings.cache.article_max_age_days }} days for articles,
+      {{ settings.cache.audio_max_age_days }} for audio) are also removed after every poll.
+    </p>
+  </section>
+
+  <section>
+    <h2>Sources</h2>
+    {% if not sources %}
+    <p class="empty">No sources yet. Edit <code>config/subscriptions.toml</code>, then poll.</p>
+    {% endif %}
+    {% for src in sources %}
+    <div class="item">
+      <div class="item-info">
+        <p class="item-title" title="{{ src.url }}">{{ src.name }}</p>
+        <p class="item-meta">
+          {{ src.type }}{% if not src.active %} &middot; paused in config{% endif %}
+          {% if src.is_muted() %} &middot; muted until {{ src.muted_until.strftime("%Y-%m-%d") }}{% endif %}
+        </p>
+      </div>
+      <div class="item-action">
+        {% if src.is_muted() %}
+        <form class="inline" method="POST" action="/sources/{{ src.id }}/unmute">
+          <button type="submit">Unmute</button>
+        </form>
+        {% else %}
+        <form class="inline" method="POST" action="/sources/{{ src.id }}/mute">
+          <input type="number" name="days" value="7" min="1" max="365" aria-label="Days to mute">
+          <span class="muted">days</span>
+          <button type="submit">Mute</button>
+        </form>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </section>
+
+  <section>
+    <h2>Browser block</h2>
+    <p class="row-note">
+      {% if block_error %}
+        Could not read the hosts file: {{ block_error }}
+      {% elif block_active %}
+        <strong>Active</strong> — {{ block_domains | length }} domain{{ block_domains | length | pluralize }} redirect here.
+      {% else %}
+        <strong>Not active.</strong> {{ configured_domains }} domain{{ configured_domains | pluralize }} configured.
+      {% endif %}
+      {% if not elevated %}
+        Changing it needs admin rights, and this server isn't running with them
+        (<code>foci serve --port 80</code> as administrator).
+      {% endif %}
+    </p>
+    {% if elevated %}
+    <form class="inline" method="POST" action="/block/apply">
+      <button type="submit">{% if block_active %}Re-apply from blocklist.toml{% else %}Apply block{% endif %}</button>
+    </form>
+    {% if block_active %}
+    <form class="inline" method="POST" action="/block/remove">
+      <label><input type="checkbox" name="confirm" value="yes" required> I want to lift the block</label>
+      <button type="submit" class="danger">Remove block</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </section>
+
+{% endblock %}
