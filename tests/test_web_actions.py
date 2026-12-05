@@ -293,7 +293,7 @@ class TestBlock:
     def test_elevated_inactive_offers_apply_only(self, client):
         text = self._manage(client, elevated=True, active=False)
         assert "/block/apply" in text and "/block/remove" not in text
-        assert "1 domain" in text   # whitelisted b.com excluded
+        assert "2 domains" in text   # a.com + www.a.com; whitelisted b.com excluded
 
     def test_elevated_active_offers_confirmed_remove(self, client):
         text = self._manage(client, elevated=True, active=True)

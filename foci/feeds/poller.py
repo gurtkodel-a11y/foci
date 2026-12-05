@@ -155,9 +155,9 @@ def _poll_youtube(source: db.Source, settings: Settings) -> int:
         title = (entry.get("title") or url).strip()
         description = entry.get("description") or ""
         duration = entry.get("duration")  # already an int (seconds) from yt-dlp
-        published_at = _parse_yt_date(entry.get("upload_date"))
+        published_at = _yt_published(entry)
 
-        _, created = db.Item.get_or_create(
+        item, created = db.Item.get_or_create(
             guid=guid,
             defaults={
                 "source": source,
@@ -174,6 +174,10 @@ def _poll_youtube(source: db.Source, settings: Settings) -> int:
         )
         if created:
             new_count += 1
+        elif item.published_at is None and published_at is not None:
+            # Items polled before dates were extracted correctly: fill them in
+            item.published_at = published_at
+            item.save()
 
     _mark_polled(source)
     return new_count
@@ -199,6 +203,24 @@ def _yt_video_url(entry: dict, video_id: str) -> str:
     if url.startswith("http"):
         return url
     return f"https://www.youtube.com/watch?v={video_id}"
+
+
+def _yt_published(entry: dict) -> datetime.datetime | None:
+    """
+    Publish time of a yt-dlp entry. Flat channel listings carry no `upload_date`,
+    only an approximate `timestamp` derived from text like "3 days ago".
+    """
+    parsed = _parse_yt_date(entry.get("upload_date"))
+    if parsed is not None:
+        return parsed
+    for key in ("timestamp", "release_timestamp"):
+        ts = entry.get(key)
+        if isinstance(ts, (int, float)):
+            try:
+                return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).replace(tzinfo=None)
+            except (OverflowError, OSError, ValueError):
+                pass
+    return None
 
 
 def _parse_yt_date(upload_date: str | None) -> datetime.datetime | None:

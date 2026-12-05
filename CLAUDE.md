@@ -48,6 +48,16 @@ items and deletes expired cache files (`cache.article_max_age_days` / `audio_max
 cache date; feed items are kept). `foci feed poll`, the scheduler and the web "Poll now" button all
 call it. `foci serve` starts the scheduler (`--no-poll` to skip); `foci feed watch` runs it alone.
 
+### Browser block and Foci's own traffic
+`block.apply_block` writes both `127.0.0.1` and `::1` for every domain (an IPv4-only entry lets a
+browser reach the real IPv6 address), adds the `www.`/bare counterpart of each domain, and flushes
+the OS DNS cache. `foci block test` reports what the resolver returns. Because the block points
+youtube.com at localhost, `foci/netbypass.py` patches `socket.getaddrinfo` inside Foci processes
+(installed from `cli._init_db`) so blocked domains resolve via real DNS (dnspython); polling and
+downloads therefore work while the block is active. YouTube channel polling uses `timestamp` when
+yt-dlp's flat listing has no `upload_date`, and YouTube Atom feeds added as `rss` are treated as
+videos.
+
 ### Web UI
 Server-rendered, no JavaScript, no external resources. Routes: `/` (also the catch-all for
 redirected domains), `/read/{id}`, `/listen/{id}`, `/digest`, `/manage`, plus POST actions that
@@ -115,6 +125,7 @@ foci/
       digest.py         # Weekly digest and per-source received/consumed stats
     service.py          # poll_and_maintain: shared by CLI, scheduler, web
     scheduler.py        # apscheduler periodic polling
+    netbypass.py        # Foci's own fetches resolve blocked domains via real DNS
     cache/
       articles.py       # Article fetch + trafilatura extraction
       audio.py          # Podcast audio download (streamed from feed enclosure)
@@ -151,6 +162,7 @@ foci/
     test_scheduler.py
     test_tui.py
     test_web_actions.py
+    test_netbypass.py
     conftest.py         # shared mem_db / tmp_settings fixtures
 ```
 

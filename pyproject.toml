@@ -20,6 +20,7 @@ dependencies = [
     "uvicorn>=0.29",
     "python-multipart>=0.0.9",
     "markdown-it-py>=3.0",
+    "dnspython>=2.4",
 ]
 
 [project.scripts]

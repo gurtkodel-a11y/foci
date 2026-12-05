@@ -210,3 +210,100 @@ class TestRoundTrip:
             assert line in result
         # And no Foci remnants
         assert "# --- foci" not in result
+
+
+# ---------------------------------------------------------------------------
+# IPv6, variants, DNS flush, resolution check
+# ---------------------------------------------------------------------------
+
+from foci.block import blocked_domains, check_resolution, flush_dns_cache
+
+
+class TestBlockedDomains:
+    def test_adds_www_and_bare_counterparts(self):
+        bl = BlocklistConfig(blocked=["youtube.com"], whitelist=[])
+        assert blocked_domains(bl) == ["www.youtube.com", "youtube.com"]
+        bl = BlocklistConfig(blocked=["www.reddit.com"], whitelist=[])
+        assert blocked_domains(bl) == ["reddit.com", "www.reddit.com"]
+
+    def test_subdomains_are_not_expanded(self):
+        bl = BlocklistConfig(blocked=["music.youtube.com"], whitelist=[])
+        assert blocked_domains(bl) == ["music.youtube.com"]
+
+    def test_whitelist_wins_over_expansion(self):
+        bl = BlocklistConfig(blocked=["youtube.com"], whitelist=["www.youtube.com"])
+        assert blocked_domains(bl) == ["youtube.com"]
+
+    def test_case_and_whitespace_normalised(self):
+        bl = BlocklistConfig(blocked=[" YouTube.com "], whitelist=[])
+        assert "youtube.com" in blocked_domains(bl)
+
+
+class TestApplyWritesBothFamilies:
+    def test_ipv4_and_ipv6_lines(self, tmp_path):
+        hosts = tmp_path / "hosts"
+        hosts.write_text(EXISTING_HOSTS)
+        with patch("foci.block.hosts_path", return_value=hosts), \
+             patch("foci.block.is_elevated", return_value=True), \
+             patch("foci.block.flush_dns_cache") as flush:
+            apply_block(BlocklistConfig(blocked=["youtube.com"], whitelist=[]))
+        text = hosts.read_text()
+        for host in ("youtube.com", "www.youtube.com"):
+            assert f"127.0.0.1 {host}\n" in text
+            assert f"::1 {host}\n" in text
+        flush.assert_called_once()
+
+    def test_active_domains_not_duplicated_by_ipv6_lines(self, tmp_path):
+        hosts = tmp_path / "hosts"
+        hosts.write_text(EXISTING_HOSTS)
+        with patch("foci.block.hosts_path", return_value=hosts), \
+             patch("foci.block.is_elevated", return_value=True), \
+             patch("foci.block.flush_dns_cache"):
+            apply_block(BlocklistConfig(blocked=["youtube.com"], whitelist=[]))
+            assert active_blocked_domains() == ["www.youtube.com", "youtube.com"]
+
+    def test_remove_flushes_and_cleans_both_families(self, tmp_path):
+        hosts = tmp_path / "hosts"
+        hosts.write_text(EXISTING_HOSTS)
+        with patch("foci.block.hosts_path", return_value=hosts), \
+             patch("foci.block.is_elevated", return_value=True), \
+             patch("foci.block.flush_dns_cache") as flush:
+            apply_block(BlocklistConfig(blocked=["youtube.com"], whitelist=[]))
+            assert remove_block() is True
+        assert "youtube" not in hosts.read_text()
+        assert flush.call_count == 2
+
+
+class TestFlushDns:
+    def test_macos_commands(self):
+        with patch("foci.block.sys.platform", "darwin"), \
+             patch("foci.block.subprocess.run") as run:
+            flush_dns_cache()
+        cmds = [c.args[0][0] for c in run.call_args_list]
+        assert cmds == ["dscacheutil", "killall"]
+
+    def test_missing_tool_is_ignored(self):
+        with patch("foci.block.sys.platform", "darwin"), \
+             patch("foci.block.subprocess.run", side_effect=FileNotFoundError):
+            flush_dns_cache()  # must not raise
+
+    def test_linux_does_nothing(self):
+        with patch("foci.block.sys.platform", "linux"), \
+             patch("foci.block.subprocess.run") as run:
+            flush_dns_cache()
+        run.assert_not_called()
+
+
+class TestCheckResolution:
+    def test_collects_addresses_and_handles_failures(self):
+        import socket
+
+        def fake(host, port, type=0):
+            if host == "gone.example":
+                raise socket.gaierror("nope")
+            return [(2, 1, 6, "", ("127.0.0.1", 80)), (10, 1, 6, "", ("::1", 80, 0, 0)),
+                    (2, 1, 6, "", ("127.0.0.1", 80))]
+
+        with patch("socket.getaddrinfo", side_effect=fake):
+            res = check_resolution(["a.example", "gone.example"])
+        assert res == {"a.example": ["127.0.0.1", "::1"], "gone.example": []}

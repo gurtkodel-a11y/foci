@@ -164,7 +164,6 @@ def create_app(settings: Settings, scheduler_on: bool = False) -> FastAPI:
     @app.get("/manage")
     def manage_page(request: Request):
         blocklist = load_blocklist()
-        whitelist = {d.lower() for d in blocklist.whitelist}
         block_domains: list[str] = []
         block_active = False
         block_error = None
@@ -183,7 +182,7 @@ def create_app(settings: Settings, scheduler_on: bool = False) -> FastAPI:
             block_active=block_active,
             block_domains=block_domains,
             block_error=block_error,
-            configured_domains=len([d for d in blocklist.blocked if d.lower() not in whitelist]),
+            configured_domains=len(block.blocked_domains(blocklist)),
             elevated=block.is_elevated(),
         )
 

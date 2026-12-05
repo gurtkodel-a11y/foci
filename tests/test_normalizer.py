@@ -137,3 +137,27 @@ class TestExtractSize:
     def test_article_has_no_size(self):
         entry = _first_entry(RSS_ARTICLE)
         assert _extract_size(entry) is None
+
+
+RSS_YOUTUBE_ATOM = """\
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/"
+      xmlns="http://www.w3.org/2005/Atom">
+  <title>Some Channel</title>
+  <entry>
+    <id>yt:video:dQw4w9WgXcQ</id>
+    <yt:videoId>dQw4w9WgXcQ</yt:videoId>
+    <title>A video</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"/>
+    <published>2026-12-01T10:00:00+00:00</published>
+  </entry>
+</feed>
+"""
+
+
+def test_youtube_atom_feed_entries_are_videos():
+    entry = feedparser.parse(RSS_YOUTUBE_ATOM).entries[0]
+    result = normalize_entry(entry, "rss")
+    assert result["media_type"] == "video"
+    assert result["guid"] == "youtube:dQw4w9WgXcQ"
+    assert result["url"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"

@@ -170,3 +170,48 @@ class TestPollSourceYoutube:
         items = list(db.Item.select())
         assert all(i.media_type == "video" for i in items)
         assert {i.guid for i in items} == {"youtube:abc123", "youtube:def456"}
+
+
+# ---------------------------------------------------------------------------
+# YouTube publish dates
+# ---------------------------------------------------------------------------
+
+from foci.feeds.poller import _yt_published
+
+
+class TestYtPublished:
+    def test_upload_date_preferred(self):
+        got = _yt_published({"upload_date": "20261201", "timestamp": 1})
+        assert got == datetime.datetime(2026, 12, 1)
+
+    def test_flat_entries_use_timestamp(self):
+        # Flat channel listings have `timestamp` but no `upload_date`
+        got = _yt_published({"timestamp": 1764547200})
+        assert got == datetime.datetime(2025, 12, 1, 0, 0)
+
+    def test_release_timestamp_fallback(self):
+        assert _yt_published({"release_timestamp": 1764547200}) == datetime.datetime(2025, 12, 1)
+
+    def test_none_when_nothing_usable(self):
+        assert _yt_published({"timestamp": "soon"}) is None
+        assert _yt_published({}) is None
+
+
+class TestPollYoutube:
+    def _poll(self, source, settings, entries):
+        info = {"entries": entries}
+        with patch("yt_dlp.YoutubeDL") as ydl_cls:
+            ydl_cls.return_value.__enter__.return_value.extract_info.return_value = info
+            return poll_source(source, settings)
+
+    def test_dates_from_timestamp_and_backfill(self, default_settings):
+        src = db.Source.create(name="Chan", url="https://www.youtube.com/@c", type="youtube")
+        # First poll sees an entry with no date information at all
+        self._poll(src, default_settings, [{"id": "abc", "title": "Vid"}])
+        assert db.Item.get().published_at is None
+
+        # A later poll provides a timestamp: existing item gets its date, no duplicate
+        count = self._poll(src, default_settings, [{"id": "abc", "title": "Vid", "timestamp": 1764547200}])
+        assert count == 0
+        assert db.Item.select().count() == 1
+        assert db.Item.get().published_at == datetime.datetime(2025, 12, 1)

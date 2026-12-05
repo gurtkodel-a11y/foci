@@ -16,7 +16,16 @@ def _init_db(settings=None):
         settings = load_settings()
     data_dir = Path(settings.storage.data_dir)
     database.init(data_dir / "foci.db")
+    _install_block_bypass()
     return settings
+
+
+def _install_block_bypass() -> None:
+    """Foci's own fetches must reach blocked sites (e.g. YouTube) even while the block is on."""
+    from foci import netbypass
+    from foci.block import blocked_domains
+
+    netbypass.install(blocked_domains(load_blocklist()))
 
 
 @click.group()
@@ -570,6 +579,49 @@ def block_status():
         click.echo(f"\nWhitelisted domains ({len(bl.whitelist)}):")
         for d in bl.whitelist:
             click.echo(f"  {d}")
+
+
+@block.command("test")
+def block_test():
+    """Check what the system resolver returns for each blocked domain right now."""
+    from foci.block import blocked_domains, check_resolution, has_foci_section
+
+    domains = blocked_domains(load_blocklist())
+    if not domains:
+        click.echo("No domains configured. Edit config/blocklist.toml.")
+        return
+
+    try:
+        in_hosts = has_foci_section()
+    except OSError as exc:
+        click.echo(f"Could not read the hosts file: {exc}", err=True)
+        return
+    click.echo("Foci section in hosts file: " + ("yes" if in_hosts else "NO (run: foci block apply)"))
+    click.echo("")
+
+    loopback = ("127.", "::1")
+    leaks = 0
+    for domain, addrs in check_resolution(domains).items():
+        if not addrs:
+            status = "does not resolve"
+        elif all(a.startswith(loopback) for a in addrs):
+            status = "blocked  -> " + ", ".join(addrs)
+        else:
+            status = "NOT BLOCKED -> " + ", ".join(addrs)
+            leaks += 1
+        click.echo(f"  {domain:<28} {status}")
+
+    click.echo("")
+    if in_hosts and leaks == 0:
+        click.echo("The system resolver is redirecting every domain. If a browser still reaches a")
+        click.echo("site, the browser is bypassing it — check these, then fully quit and reopen it:")
+        click.echo("  - Chrome/Edge/Brave: Settings > Privacy > Security > 'Use secure DNS' (turn off)")
+        click.echo("  - Firefox: Settings > Privacy & Security > DNS over HTTPS (turn off)")
+        click.echo("  - Safari: iCloud Private Relay (System Settings > Apple ID > iCloud), VPNs and")
+        click.echo("    proxy apps send traffic around the hosts file too.")
+    elif in_hosts:
+        click.echo(f"{leaks} domain(s) still resolve to real addresses even though the hosts section")
+        click.echo("is present. Another resolver or a conflicting hosts entry is taking priority.")
 
 
 @block.command("apply")

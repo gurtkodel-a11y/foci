@@ -15,6 +15,13 @@ blocked = [
     "www.instagram.com",
     "facebook.com",
     "www.facebook.com",
+    # Other hostnames the same sites answer on (hosts files have no wildcards)
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtu.be",
+    "old.reddit.com",
+    "mobile.twitter.com",
+    "m.facebook.com",
 ]
 
 # Domains that are NEVER blocked, regardless of what's in the blocked list.

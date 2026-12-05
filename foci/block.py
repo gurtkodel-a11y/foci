@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -65,12 +66,14 @@ def apply_block(blocklist: BlocklistConfig) -> int:
     """
     _require_elevation()
 
-    whitelist = {d.lower() for d in blocklist.whitelist}
-    domains = [d for d in blocklist.blocked if d.lower() not in whitelist]
+    domains = blocked_domains(blocklist)
 
+    # Both address families: with only an IPv4 entry, a browser can still resolve the
+    # site's IPv6 address through real DNS and connect to it directly.
     block_lines = [_FOCI_BEGIN]
-    for domain in sorted(domains):
+    for domain in domains:
         block_lines.append(f"127.0.0.1 {domain}")
+        block_lines.append(f"::1 {domain}")
     block_lines.append(_FOCI_END)
 
     existing = _read_hosts()
@@ -78,7 +81,68 @@ def apply_block(blocklist: BlocklistConfig) -> int:
     new_content = cleaned.rstrip("\n") + "\n\n" + "\n".join(block_lines) + "\n"
 
     _write_hosts(new_content)
+    flush_dns_cache()
     return len(domains)
+
+
+def blocked_domains(blocklist: BlocklistConfig) -> list[str]:
+    """
+    Domains that get redirected: the configured list minus the whitelist.
+    Hosts files don't support wildcards, so a bare domain also gets its www. form
+    (and vice versa); a whitelisted name is never added back this way.
+    """
+    whitelist = {d.lower() for d in blocklist.whitelist}
+    domains: set[str] = set()
+    for raw in blocklist.blocked:
+        d = raw.strip().lower()
+        if not d or d in whitelist:
+            continue
+        domains.add(d)
+        if d.startswith("www."):
+            counterpart = d[4:]
+        elif d.count(".") == 1:
+            counterpart = "www." + d
+        else:
+            continue  # subdomains like music.youtube.com have no counterpart
+        if counterpart not in whitelist:
+            domains.add(counterpart)
+    return sorted(domains)
+
+
+def flush_dns_cache() -> None:
+    """Best-effort: make the OS resolver notice the hosts file change straight away."""
+    if sys.platform == "darwin":
+        commands = [["dscacheutil", "-flushcache"], ["killall", "-HUP", "mDNSResponder"]]
+    elif sys.platform == "win32":
+        commands = [["ipconfig", "/flushdns"]]
+    else:
+        return
+    for cmd in commands:
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=10, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+
+def check_resolution(domains: list[str]) -> dict[str, list[str]]:
+    """
+    Ask the system resolver what each domain currently resolves to, for both address
+    families. Returns {domain: [addresses]}; an empty list means it didn't resolve.
+    """
+    import socket  # noqa: PLC0415
+
+    results: dict[str, list[str]] = {}
+    for domain in domains:
+        addrs: list[str] = []
+        try:
+            for info in socket.getaddrinfo(domain, 80, type=socket.SOCK_STREAM):
+                ip = info[4][0]
+                if ip not in addrs:
+                    addrs.append(ip)
+        except socket.gaierror:
+            pass
+        results[domain] = addrs
+    return results
 
 
 def remove_block() -> bool:
@@ -96,6 +160,7 @@ def remove_block() -> bool:
         return False
 
     _write_hosts(cleaned.rstrip("\n") + "\n")
+    flush_dns_cache()
     return True
 
 

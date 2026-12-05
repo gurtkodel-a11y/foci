@@ -258,6 +258,22 @@ serves more than the landing page. Open `http://localhost:6366/` (or whatever po
 
 The pages use no JavaScript and load nothing from other sites.
 
+### Checking and troubleshooting the block
+
+```bash
+foci block test           # what each blocked domain resolves to right now
+```
+
+`foci block test` asks the system resolver about every blocked domain. If everything shows
+`blocked -> 127.0.0.1, ::1` but a browser still reaches the site, the browser is bypassing the
+hosts file. Turn off "Secure DNS" / DNS over HTTPS (Chrome, Edge, Brave, Firefox), iCloud Private
+Relay (Safari), or any VPN/proxy, then fully quit and reopen the browser. The hosts file has no
+wildcards, so each hostname a site answers on needs its own entry; add any that are missing
+(e.g. `m.youtube.com`) to `config/blocklist.toml` and re-run `foci block apply`.
+
+Foci's own fetches (polling YouTube channels, downloading videos) resolve blocked domains
+through real DNS, so they keep working while the block is on. Nothing else on the machine does.
+
 ### Whitelist
 
 Sites you genuinely need (banking, utilities, etc.) are exempt from the block.

@@ -16,6 +16,9 @@ def normalize_entry(entry, source_type: str) -> dict | None:
     if not guid or not url:
         return None
 
+    if _is_youtube_feed_entry(entry):
+        guid = f"youtube:{entry.yt_videoid}"
+
     return {
         "guid": guid,
         "title": (getattr(entry, "title", "") or url).strip(),
@@ -49,8 +52,13 @@ def _extract_description(entry) -> str:
     return ""
 
 
+def _is_youtube_feed_entry(entry) -> bool:
+    """Entries from YouTube's own Atom feeds (feeds/videos.xml) carry yt:videoId."""
+    return bool(getattr(entry, "yt_videoid", None))
+
+
 def _detect_media_type(entry, source_type: str) -> str:
-    if source_type == "youtube":
+    if source_type == "youtube" or _is_youtube_feed_entry(entry):
         return "video"
 
     for enc in getattr(entry, "enclosures", []):
