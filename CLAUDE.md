@@ -58,6 +58,12 @@ downloads therefore work while the block is active. YouTube channel polling uses
 yt-dlp's flat listing has no `upload_date`, and YouTube Atom feeds added as `rss` are treated as
 videos.
 
+Limitation: blocked sites that browsers force onto https (youtube.com and most others, via HSTS
+preload or HTTPS-first) show a connection error, not the landing page, because nothing serves
+TLS on 443 for those names. The landing page is reached over plain http (`curl http://youtube.com`,
+`http://localhost`). `foci block test` also reports whether the landing server is listening and
+flags browser DNS-over-HTTPS settings it can read (Chrome-family `Local State`, Firefox `prefs.js`).
+
 ### Web UI
 Server-rendered, no JavaScript, no external resources. Routes: `/` (also the catch-all for
 redirected domains), `/read/{id}`, `/listen/{id}`, `/digest`, `/manage`, plus POST actions that

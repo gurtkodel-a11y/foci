@@ -584,7 +584,13 @@ def block_status():
 @block.command("test")
 def block_test():
     """Check what the system resolver returns for each blocked domain right now."""
-    from foci.block import blocked_domains, check_resolution, has_foci_section
+    from foci.block import (
+        blocked_domains,
+        browser_dns_findings,
+        check_resolution,
+        has_foci_section,
+        landing_server_listening,
+    )
 
     domains = blocked_domains(load_blocklist())
     if not domains:
@@ -612,11 +618,23 @@ def block_test():
         click.echo(f"  {domain:<28} {status}")
 
     click.echo("")
+    port = 80
+    listening = landing_server_listening(port)
+    click.echo(f"Landing page server on port {port}: "
+               + ("running" if listening else "NOT running (start it with: sudo foci serve --port 80)"))
+    click.echo("Browsers force sites like youtube.com onto https, which the landing page can't")
+    click.echo("serve, so there you'll see a 'can't connect' error instead. Plain http:// requests")
+    click.echo("reach it. Try:  curl http://youtube.com")
+    for finding in browser_dns_findings():
+        click.echo(f"  ! {finding}")
+    click.echo("")
+
     if in_hosts and leaks == 0:
         click.echo("The system resolver is redirecting every domain. If a browser still reaches a")
         click.echo("site, the browser is bypassing it — check these, then fully quit and reopen it:")
         click.echo("  - Chrome/Edge/Brave: Settings > Privacy > Security > 'Use secure DNS' (turn off)")
-        click.echo("  - Firefox: Settings > Privacy & Security > DNS over HTTPS (turn off)")
+        click.echo("  - Firefox: Settings > Privacy & Security > DNS over HTTPS (turn off). To see what")
+        click.echo("    Firefox itself resolved, open about:networking#dns and look the domain up.")
         click.echo("  - Safari: iCloud Private Relay (System Settings > Apple ID > iCloud), VPNs and")
         click.echo("    proxy apps send traffic around the hosts file too.")
     elif in_hosts:
@@ -638,6 +656,10 @@ def block_apply():
         click.echo("  foci serve --port 80")
         click.echo("")
         click.echo("To undo: foci block remove")
+        click.echo("To check it: foci block test")
+        click.echo("")
+        click.echo("Browsers send these sites over https, so expect a connection error there;")
+        click.echo("the landing page itself is shown for plain http:// requests.")
     except PermissionError as exc:
         click.echo(f"Error: {exc}", err=True)
 

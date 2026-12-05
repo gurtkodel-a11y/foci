@@ -264,6 +264,13 @@ The pages use no JavaScript and load nothing from other sites.
 foci block test           # what each blocked domain resolves to right now
 ```
 
+**Expected behaviour:** browsers force big sites like youtube.com onto `https://` (they're on the
+HSTS preload list), and the landing page only speaks plain `http://`. So in a browser the block
+shows up as a "can't connect" error, not as the Foci page. That still means the block is working.
+The landing page appears for `http://` requests: check with `curl http://youtube.com`, or open
+`http://localhost` (port 80) / `http://localhost:6366` directly. Serving https for other
+people's domains would need a locally trusted certificate authority, which Foci doesn't install.
+
 `foci block test` asks the system resolver about every blocked domain. If everything shows
 `blocked -> 127.0.0.1, ::1` but a browser still reaches the site, the browser is bypassing the
 hosts file. Turn off "Secure DNS" / DNS over HTTPS (Chrome, Edge, Brave, Firefox), iCloud Private

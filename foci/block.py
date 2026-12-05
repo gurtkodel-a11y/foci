@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -143,6 +144,82 @@ def check_resolution(domains: list[str]) -> dict[str, list[str]]:
             pass
         results[domain] = addrs
     return results
+
+
+def landing_server_listening(port: int = 80, host: str = "127.0.0.1") -> bool:
+    """True if something accepts connections where blocked sites are redirected to."""
+    import socket  # noqa: PLC0415
+
+    try:
+        with socket.create_connection((host, port), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+def _real_home() -> Path:
+    """The invoking user's home, even when run through sudo."""
+    sudo_user = os.environ.get("SUDO_USER")
+    if sudo_user and sys.platform != "win32":
+        return Path(os.path.expanduser(f"~{sudo_user}"))
+    return Path.home()
+
+
+def _app_data_roots() -> list[Path]:
+    home = _real_home()
+    if sys.platform == "darwin":
+        return [home / "Library" / "Application Support"]
+    if sys.platform == "win32":
+        return [Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local")),
+                Path(os.environ.get("APPDATA", home / "AppData" / "Roaming"))]
+    return [home / ".config", home / ".mozilla"]
+
+
+def browser_dns_findings() -> list[str]:
+    """
+    Read-only look at browser settings known to route around the hosts file.
+    Returns human-readable findings; empty if nothing suspicious was found (which is
+    not proof: Firefox's default in some regions is DoH on without any saved setting).
+    """
+    findings: list[str] = []
+    roots = _app_data_roots()
+
+    chrome_like = [
+        ("Chrome", ["Google/Chrome", "google-chrome", "Google/Chrome/User Data"]),
+        ("Edge", ["Microsoft Edge", "microsoft-edge", "Microsoft/Edge/User Data"]),
+        ("Brave", ["BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser/User Data"]),
+    ]
+    for name, subdirs in chrome_like:
+        for root in roots:
+            for sub in subdirs:
+                try:
+                    state = json.loads((root / sub / "Local State").read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                if (state.get("dns_over_https") or {}).get("mode") == "secure":
+                    findings.append(f"{name}: 'Use secure DNS' is set to a fixed provider.")
+
+    firefox_dirs = [r / "Mozilla/Firefox/Profiles" for r in roots] + \
+                   [r / "Firefox/Profiles" for r in roots] + [r / "firefox" for r in roots]
+    for base in firefox_dirs:
+        try:
+            profiles = [p for p in base.iterdir() if p.is_dir()]
+        except OSError:
+            continue
+        for prof in profiles:
+            try:
+                prefs = (prof / "prefs.js").read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for line in prefs.splitlines():
+                if 'user_pref("network.trr.mode"' in line:
+                    value = line.split(",", 1)[1].strip().rstrip(");").strip()
+                    if value in ("2", "3"):
+                        findings.append(
+                            f"Firefox profile {prof.name}: DNS over HTTPS is on "
+                            f"(network.trr.mode = {value})."
+                        )
+    return findings
 
 
 def remove_block() -> bool:

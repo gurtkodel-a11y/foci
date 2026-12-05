@@ -307,3 +307,61 @@ class TestCheckResolution:
         with patch("socket.getaddrinfo", side_effect=fake):
             res = check_resolution(["a.example", "gone.example"])
         assert res == {"a.example": ["127.0.0.1", "::1"], "gone.example": []}
+
+
+# ---------------------------------------------------------------------------
+# Landing server + browser DNS findings
+# ---------------------------------------------------------------------------
+
+import json
+import socket
+
+from foci.block import browser_dns_findings, landing_server_listening
+
+
+class TestLandingServerListening:
+    def test_true_when_something_listens(self):
+        with socket.socket() as srv:
+            srv.bind(("127.0.0.1", 0))
+            srv.listen()
+            assert landing_server_listening(srv.getsockname()[1]) is True
+
+    def test_false_when_nothing_listens(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        assert landing_server_listening(port) is False
+
+
+class TestBrowserDnsFindings:
+    @pytest.fixture
+    def home(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("foci.block._app_data_roots", lambda: [tmp_path])
+        return tmp_path
+
+    def test_chrome_fixed_secure_dns_flagged(self, home):
+        state = home / "Google/Chrome/Local State"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"dns_over_https": {"mode": "secure", "templates": "x"}}))
+        assert any("Chrome" in f for f in browser_dns_findings())
+
+    def test_chrome_automatic_not_flagged(self, home):
+        state = home / "Google/Chrome/Local State"
+        state.parent.mkdir(parents=True)
+        state.write_text(json.dumps({"dns_over_https": {"mode": "automatic"}}))
+        assert browser_dns_findings() == []
+
+    def test_firefox_trr_modes(self, home):
+        for name, mode, expect in (("a.default", 3, True), ("b.work", 5, False), ("c.x", 2, True)):
+            prof = home / "Firefox/Profiles" / name
+            prof.mkdir(parents=True)
+            (prof / "prefs.js").write_text(f'user_pref("network.trr.mode", {mode});\n')
+        found = browser_dns_findings()
+        assert len(found) == 2
+        assert any("a.default" in f for f in found) and not any("b.work" in f for f in found)
+
+    def test_missing_or_corrupt_files_ignored(self, home):
+        state = home / "Google/Chrome/Local State"
+        state.parent.mkdir(parents=True)
+        state.write_text("{not json")
+        assert browser_dns_findings() == []
